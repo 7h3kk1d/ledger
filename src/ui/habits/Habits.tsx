@@ -66,9 +66,10 @@ import {
 import { useSignals, type Signals } from "../../signals/useSignals";
 import { cellValue, currentValue, DayDetail, dayProgress, excuseLabel, LinkedDataField } from "./SignalsUI";
 import { useDoc } from "../../store/useDoc";
-import { useLinger, useMedia, usePref, usePress, useToday } from "../hooks";
+import { useMedia, usePref, usePress, useToday } from "../hooks";
 import { Check, Excused, Pin } from "./icons";
-import { LINGER_MS, smartOrder, tileSub, todaySections, TodayTiles } from "./Today";
+import { tileSub, TodayTiles } from "./Today";
+import { useHabitLists } from "./held";
 import { publishWidget, widgetRows } from "../../store/widget";
 import { ManageHabits, TagField, TagFilter } from "./Tags";
 import { HabitPage } from "./HabitPage";
@@ -101,8 +102,7 @@ export function Habits({ handle }: { handle: DocHandle<LedgerDoc> }) {
   const press = usePress();
   const coarse = useMedia("(pointer: coarse)");
   // the list sorts itself; dragging a habit pins it where it's dropped
-  const reorder = useReorder(gridRef, (from, to) => pinHabit(handle, rows[from]!.id, to));
-  const [kept, keep] = useLinger(LINGER_MS);
+  const reorder = useReorder(gridRef, (from, to) => pin(rows[from]!, to));
 
   const signals = useSignals(doc);
   const idx = useMemo(() => doneIndex(doc, signals.index), [doc, signals.index]);
@@ -115,12 +115,7 @@ export function Habits({ handle }: { handle: DocHandle<LedgerDoc> }) {
   const [hideDone = false, setHideDone] = usePref<boolean>("ledger.habits.hideDone", (v) => typeof v === "boolean");
   // A tap always ticks a day on or off; holding it (or a right-click) opens the
   // day's detail, for notes, excuses and linked data.
-  const toggle = (h: Habit, d: string) => {
-    const was = isDone(idx, h, d);
-    toggleHabit(handle, h, d);
-    // ticked off today: stays a moment before it moves down (or folds away)
-    if (d === today && !was) keep(h.id);
-  };
+  const toggle = (h: Habit, d: string) => toggleHabit(handle, h, d);
   const openDetail = (h: Habit, d: string) => setDetail({ habitId: h.id, date: d });
   const end = shiftDate(today, -DAYS * page);
   const days = dayRange(end, DAYS);
@@ -138,19 +133,23 @@ export function Habits({ handle }: { handle: DocHandle<LedgerDoc> }) {
   const doneToday = dueToday.filter((h) => isDone(idx, h, today)).length;
   // With done hidden, the week of today keeps only what's left to do today in the
   // grid; the rest folds away below it. An earlier week shows every habit.
-  // always today's order, so paging back through weeks doesn't reshuffle it
-  const ordered = smartOrder(habits, idx, today, kept);
-  const sections = todaySections(habits, idx, today, { hideDone, keep: kept });
+  // Always today's order, so paging back through weeks doesn't reshuffle it. It only
+  // changes (and done habits only hide) at natural breaks, never while it's being used.
+  const { lists, resort } = useHabitLists(habits, idx, today, hideDone, `${view} ${tag?.id ?? ""}`);
+  const pin = (h: Habit, to: number) => {
+    pinHabit(handle, h.id, to);
+    resort();
+  };
   // the iOS widget lists all of today's habits (no tag filter), as this view would with nothing hidden
   useEffect(() => {
     void publishWidget(widgetRows(allActive, idx, today, (h) => tileSub(signals, idx, h, today)));
   }, [doc, idx, today, signals]);
   const split = hideDone && page === 0;
-  const rows = split ? sections.open : ordered;
-  const folded = split ? ordered.filter((h) => !sections.open.includes(h)) : [];
+  const rows = split ? lists.open : lists.all;
+  const folded = split ? lists.all.filter((h) => !lists.open.includes(h)) : [];
   const foldedLabel = [
-    sections.done.length > 0 && `${sections.done.length} done`,
-    sections.notDue.length > 0 && `${sections.notDue.length} not due`,
+    lists.done.length > 0 && `${lists.done.length} done`,
+    lists.notDue.length > 0 && `${lists.notDue.length} not due`,
   ].filter(Boolean).join(", ") + " today";
   // phones drop the year while it's this year, so the toolbar fits on one line
   const short = narrow && days[0]!.slice(0, 4) === today.slice(0, 4);
@@ -193,7 +192,7 @@ export function Habits({ handle }: { handle: DocHandle<LedgerDoc> }) {
     const linked = signalsOf(h).length > 0;
     return (
       <div
-        class={`grid-row${reorder.isDragged(i) ? " dragging" : ""}${split && kept.has(h.id) && isDone(idx, h, today) ? " leaving" : ""}`}
+        class={`grid-row${reorder.isDragged(i) ? " dragging" : ""}`}
         key={h.id}
         style={{ "--h": habitHue(h), transform: i < 0 ? undefined : reorder.offset(i) }}
       >
@@ -211,7 +210,7 @@ export function Habits({ handle }: { handle: DocHandle<LedgerDoc> }) {
                 const to = e.key === "ArrowUp" ? i - 1 : e.key === "ArrowDown" ? i + 1 : -1;
                 if (to < 0 || to >= rows.length) return;
                 e.preventDefault();
-                pinHabit(handle, h.id, to);
+                pin(h, to);
               }}
             >
               {h.pin !== undefined ? <Pin /> : <Grip />}
@@ -319,7 +318,7 @@ export function Habits({ handle }: { handle: DocHandle<LedgerDoc> }) {
           <button
             class="chip-button hide-done"
             aria-pressed={hideDone}
-            title={view === "week" && page > 0 ? "Only changes this week's view" : "Move habits done or not due today out of the way"}
+            title={view === "week" && page > 0 ? "Only changes this week's view" : "Fold away habits done or not due today. Ones ticked later stay until you come back"}
             onClick={() => setHideDone(!hideDone)}
           >
             Hide done
@@ -339,12 +338,11 @@ export function Habits({ handle }: { handle: DocHandle<LedgerDoc> }) {
         <p class="empty">No habits tagged {tag?.name}.</p>
       ) : view === "today" ? (
         <TodayTiles
-          habits={habits}
+          sections={lists}
           idx={idx}
           signals={signals}
           noted={noted}
           today={today}
-          hideDone={hideDone}
           onToggle={(h) => toggleHabit(handle, h, today)}
           onDetail={(h) => openDetail(h, today)}
         />
@@ -368,7 +366,7 @@ export function Habits({ handle }: { handle: DocHandle<LedgerDoc> }) {
           </div>
           {rows.map(row)}
           {rows.length === 0 && (
-            <p class="grid-empty">{sections.done.length ? "All done today 🎉" : "Nothing due today."}</p>
+            <p class="grid-empty">{lists.done.length ? "All done today 🎉" : "Nothing due today."}</p>
           )}
           {folded.length > 0 && (
             <details class="grid-folded">
@@ -402,7 +400,10 @@ export function Habits({ handle }: { handle: DocHandle<LedgerDoc> }) {
           onToggle={(d) => toggleHabit(handle, pageHabit, d)}
           onDetail={(d) => openDetail(pageHabit, d)}
           onEdit={() => setEditingId(pageHabit.id)}
-          onUnpin={() => unpinHabit(handle, pageHabit.id)}
+          onUnpin={() => {
+            unpinHabit(handle, pageHabit.id);
+            resort();
+          }}
           onClose={() => setPageId(null)}
         />
       )}

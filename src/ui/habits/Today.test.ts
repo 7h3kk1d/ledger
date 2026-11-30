@@ -3,6 +3,8 @@ import type { DoneIndex } from "../../model/reduce";
 import { signalIndex, type Observation, type SignalData, type SignalInfo } from "../../model/signals";
 import type { Expectation, Habit } from "../../model/types";
 import type { Signals } from "../../signals/useSignals";
+import { holdLists, resortLists, type HabitLists } from "./held";
+import { isDone } from "../../model/reduce";
 import { smartOrder, tileSub, todaySections } from "./Today";
 
 const TODAY = "2026-10-21"; // a Wednesday
@@ -22,9 +24,9 @@ const all = [a, b, tue, c];
 
 describe("todaySections", () => {
   const idx = index({ b: [TODAY] });
-  it("keeps everything due, done or not, when done isn't hidden, with done ones last", () => {
+  it("keeps everything due, done or not, in place when done isn't hidden", () => {
     const s = todaySections(all, idx, TODAY, { hideDone: false });
-    expect(ids(s.open)).toEqual(["a", "c", "b"]);
+    expect(ids(s.open)).toEqual(["a", "b", "c"]);
     expect(s.done).toEqual([]);
     expect(ids(s.notDue)).toEqual(["tue"]);
   });
@@ -34,9 +36,8 @@ describe("todaySections", () => {
     expect(ids(s.done)).toEqual(["b"]);
     expect(ids(todaySections(all, index({}), TODAY, { hideDone: true }).open)).toEqual(["a", "b", "c"]);
   });
-  it("leaves a just-ticked habit in place for a moment", () => {
-    const s = todaySections(all, idx, TODAY, { hideDone: true, keep: new Set(["b"]) });
-    expect(ids(s.open)).toEqual(["a", "b", "c"]);
+  it("can put done ones last, for the widget", () => {
+    expect(ids(todaySections(all, idx, TODAY, { hideDone: false, doneLast: true }).open)).toEqual(["a", "c", "b"]);
   });
   it("counts a habit done on its day off as done today", () => {
     const s = todaySections(all, index({ tue: [TODAY] }), TODAY, { hideDone: true });
@@ -93,28 +94,70 @@ describe("tileSub", () => {
 describe("smartOrder", () => {
   const YESTERDAY = "2026-10-20";
   const linked = habit("linked", { kind: "daily" }, { eventTypeIds: ["linked"], signals: [RING] });
-  it("puts habits ticked by hand first, then linked ones, then ones done today", () => {
-    const order = smartOrder([linked, a, b, c], index({ b: [TODAY] }), TODAY);
-    expect(ids(order)).toEqual(["a", "c", "linked", "b"]);
+  it("puts habits ticked by hand first, then linked ones, done or not", () => {
+    const idx = index({ b: [TODAY], linked: [TODAY] });
+    expect(ids(smartOrder([linked, a, b, c], idx, TODAY))).toEqual(["a", "b", "c", "linked"]);
+    expect(ids(smartOrder([linked, a, b, c], idx, TODAY, true))).toEqual(["a", "c", "linked", "b"]);
   });
   it("puts the habits kept up lately first, and keeps the drag order between equals", () => {
     expect(ids(smartOrder([a, b, c], index({ c: [YESTERDAY] }), TODAY))).toEqual(["c", "a", "b"]);
     expect(ids(smartOrder([a, b, c], index({ b: [YESTERDAY], c: [YESTERDAY] }), TODAY))).toEqual(["b", "c", "a"]);
-  });
-  it("leaves a just-ticked habit in its group for a moment", () => {
-    expect(ids(smartOrder([a, b, c], index({ a: [TODAY] }), TODAY, new Set(["a"])))).toEqual(["a", "b", "c"]);
   });
   it("holds pinned habits at their slot, at the end when the list is shorter", () => {
     const top = { ...c, pin: 0 };
     const far = { ...a, pin: 9 };
     expect(ids(smartOrder([far, b, top], index({ a: [YESTERDAY] }), TODAY))).toEqual(["c", "b", "a"]);
     // a pin beats being done today
-    expect(ids(smartOrder([a, b, top], index({ c: [TODAY] }), TODAY))).toEqual(["c", "a", "b"]);
+    expect(ids(smartOrder([a, b, top], index({ c: [TODAY] }), TODAY, true))).toEqual(["c", "a", "b"]);
   });
   it("counts pins within each section", () => {
     const pinned = { ...c, pin: 0 };
     const s = todaySections([a, b, pinned], index({ a: [TODAY] }), TODAY, { hideDone: true });
     expect(ids(s.open)).toEqual(["c", "b"]);
     expect(ids(s.done)).toEqual(["a"]);
+  });
+});
+
+describe("holdLists", () => {
+  const lists = (hs: Habit[], idx: DoneIndex): HabitLists => ({
+    ...todaySections(hs, idx, TODAY, { hideDone: true }),
+    all: smartOrder(hs, idx, TODAY),
+  });
+  const hold = (held: HabitLists, hs: Habit[], idx: DoneIndex) =>
+    holdLists(held, lists(hs, idx), (h) => isDone(idx, h, TODAY));
+  const start = lists(all, index({ b: [TODAY] })); // a, c open; b done; tue not due
+
+  it("keeps ticked and unticked habits where they are, with done hidden", () => {
+    const ticked = hold(start, all, index({ a: [TODAY], b: [TODAY] }));
+    expect(ids(ticked.open)).toEqual(["a", "c"]);
+    expect(ids(ticked.done)).toEqual(["b"]);
+    expect(ids(hold(ticked, all, index({ b: [TODAY] })).open)).toEqual(["a", "c"]);
+  });
+  it("brings a habit unticked in the done section back at the end, and leaves it there", () => {
+    const back = hold(start, all, index({}));
+    expect(ids(back.open)).toEqual(["a", "c", "b"]);
+    expect(back.done).toEqual([]);
+    expect(ids(hold(back, all, index({ b: [TODAY] })).open)).toEqual(["a", "c", "b"]);
+  });
+  it("leaves one ticked while not due in its section", () => {
+    const s = hold(start, all, index({ b: [TODAY], tue: [TODAY] }));
+    expect(ids(s.notDue)).toEqual(["tue"]);
+    expect(ids(s.open)).toEqual(["a", "c"]);
+  });
+  it("holds the order as rates change, uses the new records, adds new habits at the end and drops removed ones", () => {
+    const idx = index({ c: ["2026-10-20"], b: [TODAY] });
+    const renamed = { ...a, name: "renamed" };
+    const s = hold(start, [habit("new"), c, renamed, b], idx);
+    expect(ids(s.open)).toEqual(["a", "c", "new"]);
+    expect(s.open[0]!.name).toBe("renamed");
+    expect(s.notDue).toEqual([]);
+    expect(ids(s.all)).toEqual(["a", "b", "c", "new"]);
+  });
+  it("after a pin, sorts each section without hiding what was ticked since", () => {
+    const idx = index({ a: [TODAY], b: [TODAY] });
+    const hs = [a, b, tue, { ...c, pin: 0 }];
+    const s = resortLists(hold(start, hs, idx), hs, idx, TODAY);
+    expect(ids(s.open)).toEqual(["c", "a"]);
+    expect(ids(s.done)).toEqual(["b"]);
   });
 });

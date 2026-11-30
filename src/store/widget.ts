@@ -39,14 +39,17 @@ interface WidgetPlugin extends FilesPlugin {
 
 const plugin = () => nativeFiles() as WidgetPlugin | undefined;
 
-/** Today's rows as the Today view has them with nothing hidden: due or done today, in its order. */
+/**
+ * Today's rows: due or done today, sorted as the Today view is but with done ones last, since the
+ * widget only shows the first few.
+ */
 export function widgetRows(
   habits: readonly Habit[],
   idx: DoneIndex,
   today: string,
   sub: (h: Habit) => string | undefined = () => undefined,
 ): WidgetRow[] {
-  return todaySections(habits, idx, today, { hideDone: false }).open.map((h) => {
+  return todaySections(habits, idx, today, { hideDone: false, doneLast: true }).open.map((h) => {
     const s = sub(h);
     return { id: h.id, name: h.name, hue: habitHue(h), done: isDone(idx, h, today), manual: signalsOf(h).length === 0, ...(s ? { sub: s } : {}) };
   });

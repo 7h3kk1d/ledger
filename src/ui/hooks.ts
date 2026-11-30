@@ -60,30 +60,50 @@ export function usePref<T>(key: string, valid: (v: unknown) => v is T): [T | und
   return [value, set];
 }
 
+/** Away at least this long, coming back is a natural break; a quick app switch isn't. */
+const AWAY_MS = 60_000;
+/** How long what synced meanwhile has to arrive, unless the screen is touched first. */
+const SETTLE_MS = 2000;
+
 /**
- * Ids held for `ms` after `hold(id)`: something just ticked off stays where it
- * was for a moment, so the tap is seen before it moves out of view.
+ * True for a moment after a natural break (opening this, or coming back to the
+ * app after AWAY_MS), while lists may still rearrange. Any touch, key, scroll
+ * or click ends it before it's acted on.
  */
-export function useLinger(ms: number): [ReadonlySet<string>, (id: string) => void] {
-  const [held, setHeld] = useState<ReadonlySet<string>>(new Set());
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  useEffect(() => () => timers.current.forEach(clearTimeout), []);
-  const hold = (id: string) => {
-    clearTimeout(timers.current.get(id));
-    setHeld((k) => new Set(k).add(id));
-    timers.current.set(
-      id,
-      setTimeout(() => {
-        timers.current.delete(id);
-        setHeld((k) => {
-          const n = new Set(k);
-          n.delete(id);
-          return n;
-        });
-      }, ms),
-    );
-  };
-  return [held, hold];
+export function useSettling(): boolean {
+  const [settling, setSettling] = useState(true);
+  useEffect(() => {
+    let hiddenAt = document.visibilityState === "hidden" ? Date.now() : undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => {
+      clearTimeout(timer);
+      setSettling(false);
+    };
+    const start = () => {
+      clearTimeout(timer);
+      setSettling(true);
+      timer = setTimeout(stop, SETTLE_MS);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        return;
+      }
+      if (hiddenAt !== undefined && Date.now() - hiddenAt >= AWAY_MS) start();
+      hiddenAt = undefined;
+    };
+    start();
+    // click too: a screen reader's activation comes without the others
+    const inputs = ["pointerdown", "keydown", "wheel", "click"] as const;
+    for (const e of inputs) document.addEventListener(e, stop, { capture: true, passive: true });
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearTimeout(timer);
+      for (const e of inputs) document.removeEventListener(e, stop, { capture: true });
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+  return settling;
 }
 
 const HOLD_MS = 450;

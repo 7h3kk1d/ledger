@@ -426,10 +426,6 @@ dialog footer { display: flex; align-items: center; gap: .5rem; margin-top: .3re
 .tile-sub { font-size: .78rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .tile > .cell { flex: none; }
 .tile.rest > .cell, .tile.covered > .cell { background: transparent; border: 1.5px dashed var(--border); }
-/* just ticked off with done hidden: shown checked, then fades away */
-.tile.leaving { animation: tile-leave .9s ease forwards; }
-@keyframes tile-leave { 0%, 45% { opacity: 1; } 100% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .tile.leaving { animation: none; } }
 .tile-section > summary { cursor: pointer; color: var(--muted); padding: .3rem 0; }
 .tile-section > .tiles { margin-top: .4rem; }
 .tile-section .tile:not(.done) { box-shadow: none; }
@@ -462,9 +458,7 @@ dialog footer { display: flex; align-items: center; gap: .5rem; margin-top: .3re
 .tag-list small { flex: none; }
 .summary-tag { font-size: .75rem; --h: 230; }
 
-/* week grid with done hidden: just-ticked rows fade, the rest fold below */
-.grid-row.leaving { animation: tile-leave .9s ease forwards; }
-@media (prefers-reduced-motion: reduce) { .grid-row.leaving { animation: none; } }
+/* week grid with done hidden: the rest fold below */
 .grid-empty { margin: 0; padding: 1rem 0; text-align: center; color: var(--muted); border-top: 1px solid var(--border); }
 .grid-folded { border-top: 1px solid var(--border); }
 .grid-folded > summary { cursor: pointer; color: var(--muted); font-size: .9rem; padding: .55rem .2rem; }

@@ -27,6 +27,12 @@ Personal observability dashboard. This repo currently holds **Track A**: an appe
   makes the day excused, so it neither adds to the streak nor breaks it. Separate from notes; only
   for daily and weekday habits, like a linked signal's excuses.
 - **Hide done** (Today and the current week): habits done or not due today fold away below the rest.
+- **The list holds still while it's used:** ticking a habit (here, on another device or from linked
+  data) never moves or hides it. Lists sort, and Hide done hides, only at natural breaks: opening the
+  list, coming back after a minute away, a new day, or changing the tag, view or Hide done. After
+  opening or coming back they can still change for up to 2 s, or until the first touch, so what
+  synced meanwhile counts. Done habits aren't sorted last, except in the iOS widget, which only
+  shows the first few.
 - **A habit's history:** tap its name in the week grid (or History in a day's detail) for its streaks,
   a month of days, and every note and excuse.
 - Offline works: edits are kept locally and merge when the server is reachable again. The dot in the

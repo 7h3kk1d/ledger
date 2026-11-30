@@ -1,4 +1,4 @@
-import { useLinger, usePress } from "../hooks";
+import { usePress } from "../hooks";
 import type { Habit } from "../../model/types";
 import { displayOf, habitHue, isDone, manualDone, signalsOf, type DoneIndex } from "../../model/reduce";
 import { countsOn, dayState, expectationOf, habitStreak, progress, recentRate, streakUnit } from "../../model/schedule";
@@ -11,22 +11,22 @@ const pinOf = (h: Habit): number | undefined =>
 
 /**
  * The list's order, which sorts itself:
- * 1. habits ticked by hand that aren't done today, then ones linked to data
- *    (Apple Health and the like, which tick themselves), then ones done today;
+ * 1. habits ticked by hand, then ones linked to data (Apple Health and the
+ *    like, which tick themselves);
  * 2. within each, the best kept lately (recentRate) first;
  * 3. then the drag order (`habits` comes in it).
  * A pinned habit (dragged into place) is then held at its slot, or at the end
- * if the list is shorter. `keep` holds habits just ticked off in their old
- * group for a moment, so the tap is seen before they move.
+ * if the list is shorter. Being done today doesn't move a habit, except with
+ * `doneLast` (the widget, which only has room for the first few).
  */
 export function smartOrder(
   habits: readonly Habit[],
   idx: DoneIndex,
   today: string,
-  keep?: ReadonlySet<string>,
+  doneLast = false,
 ): Habit[] {
   const group = (h: Habit) =>
-    isDone(idx, h, today) && !keep?.has(h.id) ? 2 : signalsOf(h).length ? 1 : 0;
+    doneLast && isDone(idx, h, today) ? 2 : signalsOf(h).length ? 1 : 0;
   const free = habits
     .filter((h) => pinOf(h) === undefined)
     .map((h, i) => ({ h, i, g: group(h), r: recentRate(idx, h, today) }))
@@ -46,8 +46,7 @@ export function smartOrder(
  * - done: ticked off today, when hideDone is on
  * - notDue: not expected today (a rest day, an interval still covered, a
  *   weekly target met, an excused day)
- * `keep` holds habits just ticked off, left in `open` for a moment so the tap
- * is seen before they move.
+ * The app holds these still between natural breaks (useHabitLists).
  */
 export interface TodaySections {
   open: Habit[];
@@ -59,16 +58,16 @@ export function todaySections(
   habits: readonly Habit[],
   idx: DoneIndex,
   today: string,
-  opts: { hideDone: boolean; keep?: ReadonlySet<string> },
+  opts: { hideDone: boolean; doneLast?: boolean },
 ): TodaySections {
   const s: TodaySections = { open: [], done: [], notDue: [] };
   for (const h of habits) {
     if (!countsOn(idx, h, today)) s.notDue.push(h);
-    else if (opts.hideDone && isDone(idx, h, today) && !opts.keep?.has(h.id)) s.done.push(h);
+    else if (opts.hideDone && isDone(idx, h, today)) s.done.push(h);
     else s.open.push(h);
   }
   // each section sorts on its own, so a pin's slot counts within the list it was dropped in
-  const sort = (hs: Habit[]) => smartOrder(hs, idx, today, opts.keep);
+  const sort = (hs: Habit[]) => smartOrder(hs, idx, today, opts.doneLast);
   return { open: sort(s.open), done: sort(s.done), notDue: sort(s.notDue) };
 }
 
@@ -95,23 +94,18 @@ export function tileSub(signals: Signals, idx: DoneIndex, h: Habit, today: strin
   return n > 0 ? `🔥 ${n}${streakUnit(exp)}` : undefined;
 }
 
-export const LINGER_MS = 900;
-
 /** Today's habits as big tiles: tap to tick off, hold (or right-click) for the day's detail. */
 export function TodayTiles(props: {
-  habits: readonly Habit[];
+  sections: TodaySections;
   idx: DoneIndex;
   signals: Signals;
   noted: ReadonlySet<string>;
   today: string;
-  hideDone: boolean;
   onToggle: (h: Habit) => void;
   onDetail: (h: Habit) => void;
 }) {
-  const { idx, today } = props;
-  const [keep, linger] = useLinger(LINGER_MS);
+  const { idx, today, sections: s } = props;
   const press = usePress();
-  const s = todaySections(props.habits, idx, today, { hideDone: props.hideDone, keep });
 
   const tile = (h: Habit) => (
     <Tile
@@ -121,15 +115,7 @@ export function TodayTiles(props: {
       signals={props.signals}
       noted={props.noted}
       today={today}
-      leaving={props.hideDone && keep.has(h.id) && isDone(idx, h, today)}
-      press={press(
-        () => {
-          const was = isDone(idx, h, today);
-          props.onToggle(h);
-          if (!was) linger(h.id);
-        },
-        () => props.onDetail(h),
-      )}
+      press={press(() => props.onToggle(h), () => props.onDetail(h))}
     />
   );
 
@@ -162,7 +148,6 @@ function Tile(props: {
   signals: Signals;
   noted: ReadonlySet<string>;
   today: string;
-  leaving: boolean;
   press: ReturnType<ReturnType<typeof usePress>>;
 }) {
   const { habit: h, idx, signals, today } = props;
@@ -181,7 +166,7 @@ function Tile(props: {
     : undefined;
   return (
     <button
-      class={`tile ${state}${props.leaving ? " leaving" : ""}`}
+      class={`tile ${state}`}
       style={{ "--h": habitHue(h) }}
       aria-pressed={done}
       aria-label={`${h.name}${status ? ` (${status})` : ""}${sub ? `: ${sub}` : ""}`}
