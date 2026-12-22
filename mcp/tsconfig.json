@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "types": ["node"], "lib": ["ES2022", "DOM"] },
+  "include": [".", "../src/model", "../src/store/mutations.ts", "../src/store/sync.ts", "../src/signals/client.ts"]
+}

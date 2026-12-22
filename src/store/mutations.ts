@@ -20,6 +20,23 @@ import { DAILY } from "../model/schedule";
 
 export const newId = () => crypto.randomUUID();
 
+let author = LOCAL_AUTHOR;
+
+/**
+ * Run `f` with events written as `who` instead of LOCAL_AUTHOR (the MCP server
+ * writes as `mcp:<agent>`). Mutations are synchronous, so nothing else can
+ * write in between.
+ */
+export function asAuthor<T>(who: string, f: () => T): T {
+  const before = author;
+  author = who;
+  try {
+    return f();
+  } finally {
+    author = before;
+  }
+}
+
 export interface NewEvent {
   typeId: string;
   occurred: Occurred;
@@ -32,7 +49,7 @@ export function logEvent(h: DocHandle<LedgerDoc>, e: NewEvent): string {
   const event: Event = {
     id,
     typeId: e.typeId,
-    author: LOCAL_AUTHOR,
+    author,
     loggedAt: new Date().toISOString(),
     occurred: e.occurred,
     attrs: e.attrs ?? {},
@@ -52,7 +69,7 @@ export function tombstoneEvent(
   const event: Event = {
     id,
     typeId: target.typeId,
-    author: LOCAL_AUTHOR,
+    author,
     loggedAt: new Date().toISOString(),
     // copy: Automerge can't reference an object that already lives in the doc
     occurred: { ...target.occurred },

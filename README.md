@@ -72,6 +72,28 @@ scripts/ios device    # build, sign, install and launch on the phone
 IOS_CONFIG='{ "syncUrl": "wss://…", "rootUrl": "automerge:…" }' scripts/ios sim   # with a test ledger
 ```
 
+## MCP server (`mcp/`)
+
+An MCP endpoint for Claude and other agents (`POST /mcp`, bearer token per agent), deployed as
+`ledger-mcp` in the homelab (its cluster/README.md, "Ledger MCP"). It's an Automerge peer of the
+sync server that keeps the ledger in memory and calls the app's own model and mutations:
+
+- reads: `list_habits`, `day`, `habit_history`, `search_notes`
+- writes: `check_in` (never unchecks), `add_note`, `excuse_day`, and `undo` of the same agent's
+  own entries. Entries are written with author `mcp:<agent>` (`asAuthor` in
+  `src/store/mutations.ts`).
+
+Writes wait until this copy has everything the server has (`mcp/peer.ts`), because a partly
+synced copy can replace maps the server already holds.
+
+```sh
+pnpm test mcp       # tools through an MCP client, against an in-memory ledger
+pnpm build:mcp      # dist-mcp/server.mjs: one file, dependencies and Automerge's wasm included
+CONFIG=public/config.json SYNC_URL=ws://localhost:3030 TOKENS=tokens.txt TZ=America/Detroit pnpm mcp
+```
+
+`TOKENS` is a file of `<agent> <sha256 of the token>` lines.
+
 ## Deploying (homelab)
 
 It runs on the homelab k3s cluster (`homelab/cluster/apps/ledger/`, see its README):

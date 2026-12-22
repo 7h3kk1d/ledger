@@ -5,3 +5,4 @@ dist
 *.local.ts
 public/config.json
 .sync-data
+dist-mcp
