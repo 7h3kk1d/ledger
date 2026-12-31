@@ -1,0 +1,100 @@
+#!/bin/bash
+# Deploy Ledger to the iPhone whenever it's plugged into this Mac (USB), so its 7-day free
+# signing keeps being renewed.
+#
+#   scripts/ios-autodeploy install     start watching (a LaunchAgent, also after a restart)
+#   scripts/ios-autodeploy uninstall   stop watching
+#   scripts/ios-autodeploy status      whether it's watching, and the end of the log
+#
+# launchd runs `tick` every 15 seconds. One plug-in means one deploy of this checkout as it is;
+# it's skipped if the same code went on less than 20 hours ago, and a failure is retried every
+# 10 minutes while the phone stays plugged in. The phone's udid is IOS_DEVICE in .env.local.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+label=me.bandukwala.ledger-ios-autodeploy
+plist=~/Library/LaunchAgents/$label.plist
+log=~/Library/Logs/ledger-ios-autodeploy.log
+state="$root/ios/build/autodeploy"
+
+notify() { osascript -e "display notification \"$1\" with title \"Ledger\"" >/dev/null 2>&1 || true; }
+
+plugged_in() {
+  local found
+  found=$(ioreg -p IOUSB -l -w0 | grep -cF "\"USB Serial Number\" = \"${IOS_DEVICE//-/}\"" || true)
+  [[ $found -gt 0 ]]
+}
+
+# what would be deployed: the commit, uncommitted changes and new files, and the settings
+code() {
+  cd "$root"
+  { git rev-parse HEAD; git diff HEAD; cat .env.local
+    git ls-files -z --others --exclude-standard | xargs -0 cat; } | shasum | cut -d' ' -f1
+}
+
+age() { echo $(( $(date +%s) - $(stat -f %m "$1") )); }
+
+tick() {
+  source "$root/.env.local"
+  mkdir -p "$state"
+  if ! plugged_in; then rm -f "$state/handled" "$state/failed"; return; fi
+  [[ ! -e "$state/handled" ]] || return 0
+  [[ ! -e "$state/failed" || $(age "$state/failed") -ge 600 ]] || return 0
+  local now
+  now=$(code)
+  if [[ -e "$state/deployed" && $(<"$state/deployed") == "$now" && $(age "$state/deployed") -lt 72000 ]]; then
+    echo "$(date '+%F %T') plugged in: already up to date"
+    touch "$state/handled"
+    return
+  fi
+  echo "$(date '+%F %T') plugged in: deploying"
+  if caffeinate -i "$root/scripts/ios" device > "$state/last.log" 2>&1; then
+    echo "$now" > "$state/deployed"
+    touch "$state/handled"
+    rm -f "$state/failed"
+    echo "$(date '+%F %T') deployed"
+    notify "Deployed to your iPhone. Good for 7 days."
+  else
+    echo "$(date '+%F %T') failed (whole output: $state/last.log):"
+    tail -5 "$state/last.log"
+    [[ -e "$state/failed" ]] || notify "Deploy to your iPhone failed; retrying while it's plugged in."
+    touch "$state/failed"
+  fi
+}
+
+case "${1:-}" in
+  tick) tick ;;
+  install)
+    cat > "$plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Written by $root/scripts/ios-autodeploy install -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>$root/scripts/ios-autodeploy</string><string>tick</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+  <key>StartInterval</key><integer>15</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$log</string>
+  <key>StandardErrorPath</key><string>$log</string>
+</dict>
+</plist>
+EOF
+    launchctl bootout "gui/$UID/$label" 2>/dev/null || true
+    launchctl bootstrap "gui/$UID" "$plist"
+    echo "watching for the iPhone; log: $log"
+    ;;
+  uninstall)
+    launchctl bootout "gui/$UID/$label" 2>/dev/null || true
+    rm -f "$plist"
+    echo "no longer watching"
+    ;;
+  status)
+    if launchctl print "gui/$UID/$label" >/dev/null 2>&1; then echo "watching"; else echo "not watching"; fi
+    tail -n 10 "$log" 2>/dev/null || true
+    ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

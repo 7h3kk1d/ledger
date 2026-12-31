@@ -63,7 +63,7 @@ The same web build in a [Capacitor](https://capacitorjs.com) 8 shell, plus nativ
 
 - **Storage:** in the app, docs are files the app keeps (`ios/App/FileStore.swift`, in the app group a widget will share), reached through the `LedgerFiles` plugin by `src/store/fileStorage.ts`. WebKit's IndexedDB isn't used for them: inside an app iOS keeps it only on a best-effort basis (`navigator.storage.persist()` isn't granted). An install that has data in IndexedDB copies it into the files once.
 - **Config:** the app ships no `config.json`, so a new install opens on the welcome screen: start a ledger, or set the sync server (e.g. `wss://ledger.home.abanduk.com/sync`) and join one by id.
-- **Building** runs on a Mac over SSH (Xcode, xcodegen); set `IOS_BUILD_HOST`, and for the phone `IOS_TEAM` and `IOS_DEVICE`, in `.env.local`:
+- **Building** needs a Mac (Xcode, xcodegen, pnpm). On the Mac it builds in this checkout; from another machine, set `IOS_BUILD_HOST` to build there over SSH. For the phone, set `IOS_TEAM` and `IOS_DEVICE`. All in `.env.local`:
 
 ```sh
 scripts/ios test      # native unit tests on the simulator
@@ -71,6 +71,8 @@ scripts/ios sim       # build, run in the simulator, screenshot to ios/build/sim
 scripts/ios device    # build, sign, install and launch on the phone
 IOS_CONFIG='{ "syncUrl": "wss://…", "rootUrl": "automerge:…" }' scripts/ios sim   # with a test ledger
 ```
+
+- **Deploy on plug-in:** free signing runs out after 7 days, and each `device` build restarts the clock. `scripts/ios-autodeploy install` (on the Mac) sets up a LaunchAgent that runs `scripts/ios device` when the phone is plugged in by USB. It deploys this checkout as it is, uncommitted changes included, and skips a plug-in if the same code went on within 20 hours. `status` shows the last deploys, `uninstall` removes it.
 
 ## MCP server (`mcp/`)
 
