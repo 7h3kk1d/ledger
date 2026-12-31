@@ -36,6 +36,7 @@ export interface Tokens {
 export function tokenFile(path: string): Tokens {
   let mtime = -1;
   let byHash = new Map<string, string>();
+  let lastError = "";
   const load = () => {
     try {
       const m = statSync(path).mtimeMs;
@@ -43,7 +44,12 @@ export function tokenFile(path: string): Tokens {
         byHash = parseTokens(readFileSync(path, "utf8"));
         mtime = m;
       }
-    } catch {
+    } catch (e) {
+      // A missing file just means no tokens yet; anything else (e.g. EACCES) would refuse every
+      // token silently, so say so, once per distinct error.
+      const code = (e as NodeJS.ErrnoException).code ?? String(e);
+      if (code !== "ENOENT" && code !== lastError) console.error(`tokens: cannot read ${path}: ${code}`);
+      lastError = code;
       byHash = new Map();
       mtime = -1;
     }
