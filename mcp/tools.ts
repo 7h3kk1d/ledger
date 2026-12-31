@@ -283,6 +283,7 @@ export function buildServer(agent: string, ctx: Context): McpServer {
       write((h, doc) => {
         const hb = resolveHabit(doc, habit);
         if (hb.archived) throw new ToolError(`${hb.name} is archived`);
+        const now = new Date();
         const today = ctx.today();
         const d = date ?? today;
         if (d > today) throw new ToolError("Can't check in a day that hasn't happened yet");
@@ -292,7 +293,9 @@ export function buildServer(agent: string, ctx: Context): McpServer {
           ids.push(
             logEvent(h, {
               typeId: hb.eventTypeIds[0]!,
-              occurred: d === today ? { kind: "instant", at: new Date().toISOString() } : { kind: "day", date: d },
+              // Stamp the moment only when it really falls on that day (not just before midnight
+              // or with an injected clock); otherwise the whole day.
+              occurred: localDate(now) === d ? { kind: "instant", at: now.toISOString() } : { kind: "day", date: d },
             }),
           );
         if (note) ids.push(addNote(h, hb.id, d, note));
